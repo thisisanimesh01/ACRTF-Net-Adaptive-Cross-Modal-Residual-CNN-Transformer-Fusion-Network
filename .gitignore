@@ -1,0 +1,28 @@
+# Python
+venv/
+__pycache__/
+*.pyc
+.env
+
+# Brain MRI dataset
+data/
+*.nii
+*.nii.gz
+
+# Model checkpoints and weights
+checkpoints/
+*.pth
+*.pt
+*.ckpt
+*.h5
+*.onnx
+
+# Logs and generated outputs
+logs/
+runs/
+outputs/
+results/
+*.log
+
+# macOS
+.DS_Store
