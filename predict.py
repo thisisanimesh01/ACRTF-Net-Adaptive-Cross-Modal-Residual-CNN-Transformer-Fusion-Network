@@ -16,7 +16,7 @@ from configs.config import Config, default_config
 from models.hybrid_model import hybrid_model
 from dataset.transforms import RobustZScoreNormalize
 from utils.visualizer import BRATS_CMAP, set_publication_style
-from utils.ui import CYAN, GREEN, YELLOW, MAGENTA, BOLD, RESET
+from utils.ui import CYAN, GREEN, YELLOW, MAGENTA, RED, BOLD, RESET
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Run inference using hybrid_model on brain MRI patient data")
@@ -30,14 +30,36 @@ def parse_args():
     return parser.parse_args()
 
 
+def resolve_patient_dir(patient_dir: str) -> str:
+    candidates = [
+        patient_dir,
+        os.path.join("data", patient_dir),
+        os.path.join("data", "BraTS2021_Training_Data", patient_dir),
+        os.path.join("data", "BraTS2021_Training_Data", os.path.basename(patient_dir.rstrip("/")))
+    ]
+    for c in candidates:
+        if os.path.isdir(c):
+            return c
+    return patient_dir
+
+
 def load_patient_modalities(patient_dir: str):
+    patient_dir = resolve_patient_dir(patient_dir)
+    if not os.path.isdir(patient_dir):
+        raise FileNotFoundError(f"Patient directory does not exist: {patient_dir}")
+
     flair = glob.glob(os.path.join(patient_dir, "*flair.nii*")) or glob.glob(os.path.join(patient_dir, "*FLAIR.nii*"))
     t1 = [f for f in glob.glob(os.path.join(patient_dir, "*t1.nii*")) if "t1ce" not in f.lower()]
     t1ce = glob.glob(os.path.join(patient_dir, "*t1ce.nii*")) or glob.glob(os.path.join(patient_dir, "*T1CE.nii*"))
     t2 = glob.glob(os.path.join(patient_dir, "*t2.nii*")) or glob.glob(os.path.join(patient_dir, "*T2.nii*"))
 
     if not (flair and t1 and t1ce and t2):
-        raise FileNotFoundError(f"Missing required MRI modalities in {patient_dir}.")
+        missing = []
+        if not flair: missing.append("FLAIR")
+        if not t1: missing.append("T1")
+        if not t1ce: missing.append("T1ce")
+        if not t2: missing.append("T2")
+        raise FileNotFoundError(f"Missing required MRI modalities {missing} in '{patient_dir}'.")
 
     nii_ref = nib.load(flair[0])
     affine = nii_ref.affine
@@ -167,13 +189,11 @@ def main():
     # Load MRI Data
     try:
         volume, affine, header = load_patient_modalities(args.patient_dir)
-        print(f"Loaded multimodal MRI with dimensions: {volume.shape}")
+        print(f"Loaded multimodal MRI from {resolve_patient_dir(args.patient_dir)} with dimensions: {volume.shape}")
     except Exception as e:
-        print(f"Could not load patient from {args.patient_dir}: {e}")
-        print("Generating mock brain volume for demonstration...")
-        volume = np.random.normal(0.5, 0.2, (4, 128, 128, 128)).astype(np.float32)
-        affine = np.eye(4)
-        header = None
+        print(f"\n{RED}Error loading MRI data: {e}{RESET}")
+        print(f"Please provide a valid patient directory containing FLAIR, T1, T1ce, and T2 sequences.")
+        sys.exit(1)
 
     # Predict Segmentation Mask
     print("Performing 3D sliding-window prediction with CNN-Transformer Fusion...")

@@ -15,13 +15,29 @@ from dataset.brats_dataset import BraTSDataset
 def discover_patient_folders(data_dir: str) -> List[str]:
     """Find all patient subdirectories containing BraTS MRI sequences."""
     candidates = []
-    if os.path.exists(data_dir):
-        for entry in sorted(os.listdir(data_dir)):
-            full_path = os.path.join(data_dir, entry)
-            if os.path.isdir(full_path):
-                # Check for BraTS or MRI naming patterns
-                if entry.startswith("BraTS") or any(ext in f for f in os.listdir(full_path) for ext in [".nii", ".nii.gz"]):
-                    candidates.append(full_path)
+    if not os.path.exists(data_dir):
+        return candidates
+
+    def is_patient_folder(p: str) -> bool:
+        if not os.path.isdir(p):
+            return False
+        files = os.listdir(p)
+        return any(f.endswith(".nii") or f.endswith(".nii.gz") for f in files)
+
+    # 1. Direct subdirectories in data_dir
+    for entry in sorted(os.listdir(data_dir)):
+        full_path = os.path.join(data_dir, entry)
+        if is_patient_folder(full_path):
+            candidates.append(full_path)
+
+    # 2. If subdirectories like BraTS2021_Training_Data exist, search inside them too
+    training_sub = os.path.join(data_dir, "BraTS2021_Training_Data")
+    if os.path.isdir(training_sub):
+        for entry in sorted(os.listdir(training_sub)):
+            full_path = os.path.join(training_sub, entry)
+            if is_patient_folder(full_path) and full_path not in candidates:
+                candidates.append(full_path)
+
     return candidates
 
 
