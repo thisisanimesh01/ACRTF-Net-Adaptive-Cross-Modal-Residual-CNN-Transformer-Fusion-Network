@@ -101,6 +101,10 @@ def predict_sliding_window(
     prob_map = prob_map / count_map
     pred_mask = np.argmax(prob_map, axis=0)
 
+    # Restrict predictions to brain tissue (mask out external air background)
+    brain_mask = np.any(volume > 0, axis=0)
+    pred_mask[~brain_mask] = 0
+
     # Remap label 3 back to BraTS standard label 4 (Enhancing Tumor) for official format
     brats_output = pred_mask.copy()
     brats_output[brats_output == 3] = 4
@@ -123,22 +127,42 @@ def main():
     print(f"{CYAN}{'=' * 75}{RESET}\n")
 
     # Load Model
-    model = hybrid_model(
-        in_channels=config.model.in_channels,
-        num_classes=config.model.num_classes,
-        cnn_channels=config.model.cnn_channels,
-        transformer_embed_dim=config.model.transformer_embed_dim,
-        transformer_depth=config.model.transformer_depth,
-        transformer_num_heads=config.model.transformer_num_heads,
-        use_deep_supervision=False
-    ).to(device)
-
     if os.path.exists(args.checkpoint):
-        ckpt = torch.load(args.checkpoint, map_location=device)
-        model.load_state_dict(ckpt["model_state_dict"])
-        print(f"Successfully loaded model weights from {args.checkpoint}")
+        ckpt = torch.load(args.checkpoint, map_location=device, weights_only=False)
+        state_dict = ckpt["model_state_dict"] if "model_state_dict" in ckpt else ckpt
+
+        # Detect transformer_depth from state_dict if present
+        block_indices = {
+            int(k.split(".")[2])
+            for k in state_dict.keys()
+            if k.startswith("transformer_encoder.blocks.") and k.split(".")[2].isdigit()
+        }
+        depth = len(block_indices) if block_indices else config.model.transformer_depth
+        use_ds = any("decoder.ds_head" in k for k in state_dict.keys())
+
+        model = hybrid_model(
+            in_channels=config.model.in_channels,
+            num_classes=config.model.num_classes,
+            cnn_channels=config.model.cnn_channels,
+            transformer_embed_dim=config.model.transformer_embed_dim,
+            transformer_depth=depth,
+            transformer_num_heads=config.model.transformer_num_heads,
+            use_deep_supervision=use_ds
+        ).to(device)
+
+        model.load_state_dict(state_dict)
+        print(f"Successfully loaded model weights from {args.checkpoint} (depth={depth}, deep_supervision={use_ds})")
     else:
         print(f"{YELLOW}Warning: Checkpoint not found at {args.checkpoint}. Running inference with initialization.{RESET}")
+        model = hybrid_model(
+            in_channels=config.model.in_channels,
+            num_classes=config.model.num_classes,
+            cnn_channels=config.model.cnn_channels,
+            transformer_embed_dim=config.model.transformer_embed_dim,
+            transformer_depth=config.model.transformer_depth,
+            transformer_num_heads=config.model.transformer_num_heads,
+            use_deep_supervision=False
+        ).to(device)
 
     # Load MRI Data
     try:
@@ -178,22 +202,27 @@ def main():
     print(f" • Tumor Core (TC)  : {tc_vox:,} voxels")
     print(f" • Enhancing Tumor (ET): {et_vox:,} voxels")
 
-    # Generate 2D Multi-Planar Overlay
-    slice_idx = int(np.argmax(np.sum(brats_mask > 0, axis=(1, 2)))) if wt_vox > 0 else volume.shape[1] // 2
+    # Generate 2D Multi-Planar Overlay (Axial plane: axis 2 of BraTS NIfTI)
+    tumor_counts_axial = np.sum(brats_mask > 0, axis=(0, 1))
+    slice_idx = int(np.argmax(tumor_counts_axial)) if wt_vox > 0 else volume.shape[3] // 2
     save_png_path = os.path.join(args.output_dir, f"{patient_id}_segmentation_overlay.png")
 
     set_publication_style()
     fig, axes = plt.subplots(1, 3, figsize=(15, 5))
-    axes[0].imshow(volume[0, slice_idx], cmap="gray")
-    axes[0].set_title("FLAIR MRI", fontweight="bold")
+    flair_axial = np.rot90(volume[0, :, :, slice_idx])
+    t1ce_axial = np.rot90(volume[2, :, :, slice_idx])
+    mask_axial = np.rot90(internal_mask[:, :, slice_idx])
+
+    axes[0].imshow(flair_axial, cmap="gray")
+    axes[0].set_title(f"FLAIR MRI (Axial Slice {slice_idx})", fontweight="bold")
     axes[0].axis("off")
 
-    axes[1].imshow(volume[2, slice_idx], cmap="gray")
-    axes[1].set_title("T1ce (Contrast Enhanced)", fontweight="bold")
+    axes[1].imshow(t1ce_axial, cmap="gray")
+    axes[1].set_title(f"T1ce MRI (Axial Slice {slice_idx})", fontweight="bold")
     axes[1].axis("off")
 
-    axes[2].imshow(volume[2, slice_idx], cmap="gray")
-    axes[2].imshow(np.ma.masked_where(internal_mask[slice_idx] == 0, internal_mask[slice_idx]), cmap=BRATS_CMAP, alpha=0.65)
+    axes[2].imshow(t1ce_axial, cmap="gray")
+    axes[2].imshow(np.ma.masked_where(mask_axial == 0, mask_axial), cmap=BRATS_CMAP, alpha=0.65)
     axes[2].set_title("hybrid_model Multi-Compartment Mask", fontweight="bold")
     axes[2].axis("off")
 

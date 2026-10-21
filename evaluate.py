@@ -883,27 +883,11 @@ def main():
         depth = sample_gt.shape[0]
         center = depth // 2
 
-        if sample_mri.ndim == 4:
-            # (Modalities, D, H, W)
-            mri_slice = sample_mri[:, center, :, :]
-
-        elif sample_mri.ndim == 3:
-            # (D, H, W)
-            mri_slice = sample_mri[center, :, :]
-
-        else:
-            raise RuntimeError(
-                "Unexpected MRI sample shape: "
-                f"{sample_mri.shape}"
-            )
-
-        gt_slice = sample_gt[center, :, :]
-        pred_slice = sample_pred[center, :, :]
-
         plot_segmentation_slices(
-            mri_slice,
-            gt_slice,
-            pred_slice,
+            sample_mri,
+            sample_gt,
+            sample_pred,
+            slice_idx=center,
             save_path=os.path.join(
                 config.train.graph_dir,
                 "segmentation_slices_comparison.png",

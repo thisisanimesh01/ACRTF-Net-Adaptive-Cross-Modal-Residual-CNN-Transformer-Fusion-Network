@@ -100,7 +100,7 @@ class AdaptiveChannelSpatialFusion(nn.Module):
 
         # Channel Attention
         avg_out = self.avg_pool(concat)
-        max_out = self.max_pool(concat)
+        max_out = torch.amax(concat, dim=(2, 3, 4), keepdim=True)
         ch_weight = self.channel_mlp(avg_out + max_out)
         calibrated = concat * ch_weight
 

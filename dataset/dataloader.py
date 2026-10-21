@@ -84,10 +84,11 @@ def build_dataloaders(config: Config = default_config) -> Tuple[DataLoader, Data
         foreground_prob=0.5
     )
 
-    # macOS MPS-safe: use spawn or fork carefully
+    # macOS MPS-safe: use 0 workers on Darwin to avoid POSIX shared memory restrictions
     import platform
-    mp_ctx = "fork" if platform.system() == "Darwin" else None
-    nw = config.data.num_workers
+    is_mac = platform.system() == "Darwin"
+    nw = 0 if is_mac else config.data.num_workers
+    mp_ctx = None if is_mac else ("fork" if platform.system() != "Windows" else None)
 
     # Dataloaders
     train_loader = DataLoader(
